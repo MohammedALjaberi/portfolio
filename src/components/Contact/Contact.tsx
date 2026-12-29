@@ -1,8 +1,6 @@
 import { toast } from "sonner";
-import { useEffect, useRef } from "react";
+import { useRef } from "react";
 import { useForm, SubmitHandler } from "react-hook-form";
-import { gsap } from "gsap";
-import { ScrollTrigger } from "gsap/ScrollTrigger";
 import emailjs from "@emailjs/browser";
 import EmailIcon from "@mui/icons-material/Email";
 import LinkedInIcon from "@mui/icons-material/LinkedIn";
@@ -11,8 +9,15 @@ import SendIcon from "@mui/icons-material/Send";
 import KeyboardArrowUpIcon from "@mui/icons-material/KeyboardArrowUp";
 import usePortfolioStore from "../../store/usePortfolioStore";
 import { TRANS } from "../../constants/translations";
+import SectionTitle from "../SectionTitle/SectionTitle";
+import { gsap, REFRESH_ORDER } from "../../motion/gsap";
+import { Thread } from "../../motion/thread";
+import { followScroll } from "../../motion/followScroll";
+import { onHit } from "../../motion/pulse";
+import { prefersStill, scrollToSection } from "../../motion/scroll";
+import { useScene } from "../../motion/useScene";
 
-gsap.registerPlugin(ScrollTrigger);
+const order = REFRESH_ORDER.contact;
 
 interface ContactFormInputs {
   name: string;
@@ -21,7 +26,7 @@ interface ContactFormInputs {
 }
 
 const Contact = () => {
-  const { language } = usePortfolioStore();
+  const language = usePortfolioStore((state) => state.language);
   const t = TRANS[language];
 
   // Dynamic Contact Info based on language
@@ -55,108 +60,99 @@ const Contact = () => {
   } = useForm<ContactFormInputs>();
 
   const sectionRef = useRef<HTMLElement>(null);
-  const contentRef = useRef<HTMLDivElement>(null);
-  const circleRef = useRef<HTMLDivElement>(null);
-  const headerRef = useRef<HTMLHeadingElement>(null);
-  const textRef = useRef<HTMLParagraphElement>(null);
-  const formRef = useRef<HTMLFormElement>(null);
+  const threadRef = useRef<SVGSVGElement>(null);
+  const glowRef = useRef<HTMLDivElement>(null);
+  const sendRef = useRef<HTMLButtonElement>(null);
+  const planeRef = useRef<HTMLSpanElement>(null);
 
-  useEffect(() => {
-    const ctx = gsap.context(() => {
-      // 1. Initial Content Entrance Animation
-      if (contentRef.current) {
-        gsap.fromTo(
-          contentRef.current.children,
-          { opacity: 0, y: 30 },
-          {
-            opacity: 1,
-            y: 0,
-            duration: 0.5,
-            stagger: 0.1,
-            scrollTrigger: {
-              trigger: sectionRef.current,
-              start: "top 80%",
-              toggleActions: "play none none none",
-            },
+  /** The message is on its way: the plane leaves, and a new one taxis in. */
+  const takeOff = () => {
+    if (prefersStill()) return;
+    const dir = language === "ar" ? -1 : 1;
+    gsap
+      .timeline({ defaults: { overwrite: "auto" } })
+      .to(planeRef.current, { x: -10 * dir, rotation: -14 * dir, duration: 0.22, ease: "power2.out" })
+      .to(planeRef.current, { x: 260 * dir, y: -130, rotation: -26 * dir, duration: 0.65, ease: "power2.in" })
+      .set(planeRef.current, { x: -44 * dir, y: 18, opacity: 0 })
+      .to(planeRef.current, { x: 0, y: 0, rotation: 0, opacity: 1, duration: 0.6, ease: "power3.out" }, "+=0.35");
+  };
+
+  // The line ends here: it writes a flourish, draws the outline of the Send
+  // button, and fills it in.
+  useScene(
+    sectionRef,
+    ({ root, wide, still, one, all }) => {
+      const send = sendRef.current!;
+      const cards = one(".contact-info");
+
+      const thread = new Thread({
+        root,
+        svg: threadRef.current!,
+        glow: glowRef.current,
+        route: (pen, { W, box }) => {
+          const b = box(send);
+          const r = b.h / 2;
+          if (wide) {
+            const c = box(cards);
+            const loop = gsap.utils.clamp(18, 40, (b.y - c.bottom) * 0.4);
+            pen
+              .start(W * 0.88, 0, 90)
+              .to(W * 0.88, c.cy, 92, 0.4)
+              .to(c.x + c.w * 0.62, c.bottom + 2 * loop + 24, 184, 0.62)
+              .loop(loop, 1, 50);
+          } else {
+            pen.start(W - 11, 0, 90).to(W - 11, b.y - 70, 90, 0.3);
           }
-        );
-      }
-
-      // 2. Floating Circle Animation
-      // Random movement within the container
-      gsap.to(circleRef.current, {
-        x: "random(-100, 100, 5)", // Random value between -100 and 100
-        y: "random(-100, 100, 5)",
-        rotation: 360,
-        duration: "random(10, 20)", // Slow, organic duration
-        ease: "sine.inOut",
-        repeat: -1,
-        repeatRefresh: true, // Generate new random values on each repeat
+          pen.to(b.end - r, b.y, 180, 0.5).mark("button").press(0.55);
+          pen.trace(pill(b.x, b.y, b.w, b.h), 90);
+        },
       });
 
-      // 3. Interaction Ticker (Collision Detection)
-      const checkProximity = () => {
-        if (!circleRef.current || !headerRef.current || !textRef.current)
-          return;
-
-        const circleRect = circleRef.current.getBoundingClientRect();
-        const circleCenter = {
-          x: circleRect.left + circleRect.width / 2,
-          y: circleRect.top + circleRect.height / 2,
-        };
-
-        // Helper to handle scaling based on distance
-        const handleElementScale = (element: HTMLElement) => {
-          const rect = element.getBoundingClientRect();
-          const elementCenter = {
-            x: rect.left + rect.width / 2,
-            y: rect.top + rect.height / 2,
-          };
-
-          const distance = Math.hypot(
-            circleCenter.x - elementCenter.x,
-            circleCenter.y - elementCenter.y
-          );
-
-          // Threshold for interaction (e.g., 200px)
-          const threshold = 200;
-
-          if (distance < threshold) {
-            gsap.to(element, {
-              scale: 1.1,
-              color: "#ffffff", // Optional: brighten text
-              duration: 0.5,
-              ease: "power2.out",
-              overwrite: "auto",
-            });
-          } else {
-            gsap.to(element, {
-              scale: 1,
-              color: "", // Revert color
-              duration: 0.5,
-              ease: "power2.out",
-              overwrite: "auto",
-            });
-          }
-        };
-
-        handleElementScale(headerRef.current);
-        handleElementScale(textRef.current);
+      const arm = () => {
+        send.dataset.armed = String(thread.length > 0 && thread.drawn >= thread.length - 1);
       };
 
-      // Add listener
-      gsap.ticker.add(checkProximity);
+      if (still) {
+        return thread.live(() => {
+          thread.draw(thread.length);
+          arm();
+        });
+      }
 
-      // Cleanup listener when context flushes
+      const settle = (targets: Element[], trigger: Element, from: gsap.TweenVars) =>
+        gsap.from(targets, {
+          opacity: 0,
+          duration: 0.8,
+          stagger: 0.09,
+          ease: "power3.out",
+          clearProps: "transform,opacity",
+          scrollTrigger: { trigger, start: "top 86%", refreshPriority: order },
+          ...from,
+        });
+      settle(all(".contact-lead"), one(".contact-lead"), { y: 24 });
+      settle(all(".contact-field"), one(".contact-field"), { y: 40 });
+      settle(all(".contact-info > *"), cards, {
+        x: wide ? (getComputedStyle(root).direction === "rtl" ? -60 : 60) : 0,
+        y: wide ? 0 : 30,
+      });
+
+      const stopFollowing = followScroll(thread, {
+        root,
+        order,
+        enter: wide ? 1 : 0.85,
+        exit: 0.72,
+        until: send,
+        onDraw: arm,
+      });
+      // The song ends where the line does, and lets the plane out of its outline.
+      const stopWaiting = onHit(({ moment }) => moment === "finale" && takeOff());
       return () => {
-        gsap.ticker.remove(checkProximity);
+        stopWaiting();
+        stopFollowing();
       };
-    }, sectionRef);
-
-    return () => ctx.revert();
-  }, []);
-
-  /* Removed handleInputChange */
+    },
+    [language],
+  );
 
   const onSubmit: SubmitHandler<ContactFormInputs> = async (data) => {
     try {
@@ -181,6 +177,7 @@ const Contact = () => {
 
       await emailjs.send(serviceId, templateId, templateParams, publicKey);
 
+      takeOff();
       toast.success(t.contact.alertSuccess);
       reset();
     } catch (error) {
@@ -188,150 +185,109 @@ const Contact = () => {
     }
   };
 
-  return (
-    <section
-      id="contact"
-      ref={sectionRef}
-      className="py-12 md:py-24 bg-[var(--color-bg-secondary)] relative overflow-hidden"
-    >
-      {/* Floating Background Circle */}
-      <div
-        ref={circleRef}
-        className="absolute top-1/2 left-1/2 w-[300px] h-[300px] bg-[#1ae66b] rounded-full blur-[120px] opacity-20 pointer-events-none z-0 transform -translate-x-1/2 -translate-y-1/2"
-      ></div>
+  const fieldClass = (invalid: boolean) =>
+    `w-full px-4 py-3 bg-[var(--color-bg-glass)] border rounded-xl text-[var(--color-text-primary)] placeholder:text-[var(--color-text-muted)] outline-none transition-[border-color,box-shadow] duration-200 ${
+      invalid
+        ? "border-red-500 focus:border-red-500"
+        : "border-[var(--color-border)] focus:border-[#1ae66b] focus:ring-2 focus:ring-[rgba(26,230,107,0.3)]"
+    }`;
 
-      <div className="max-w-[1200px] mx-auto px-6 relative z-10">
+  return (
+    <section id="contact" ref={sectionRef} className="relative py-16 md:py-24">
+      <div ref={glowRef} className="thread-glow" />
+      <svg ref={threadRef} className="thread" aria-hidden="true" />
+
+      <div className="relative z-10 mx-auto max-w-[1200px] px-6">
         {/* Section Header */}
-        <div className="text-center mb-12">
-          <div>
-            <h2
-              ref={headerRef}
-              className="text-3xl md:text-4xl font-bold gradient-text mb-4 inline-block transition-colors leading-normal"
-            >
-              {t.contact.title}
-            </h2>
-          </div>
-          <div>
-            <p
-              ref={textRef}
-              className="text-lg text-[var(--color-text-secondary)] max-w-[600px] mx-auto inline-block transition-colors"
-            >
-              {t.contact.description}
-            </p>
-          </div>
+        <div className="mb-12 text-center">
+          <SectionTitle text={t.contact.title} order={order} className="mb-4" />
+          <p className="contact-lead mx-auto max-w-[600px] text-lg text-[var(--color-text-secondary)]">
+            {t.contact.description}
+          </p>
         </div>
 
-        <div
-          ref={contentRef}
-          className="flex flex-col md:flex-row gap-8 md:gap-12 max-w-[1000px] mx-auto items-start"
-        >
+        <div className="mx-auto flex max-w-[1000px] flex-col items-start gap-10 md:flex-row md:gap-12">
           {/* Contact Form */}
-          <form
-            ref={formRef}
-            className="w-full md:w-1/2 space-y-4"
-            onSubmit={handleSubmit(onSubmit)}
-          >
-            <div>
-              <label
-                htmlFor="name"
-                className="block text-sm font-medium text-[var(--color-text-secondary)] mb-2"
-              >
+          <form className="w-full space-y-4 md:w-1/2" onSubmit={handleSubmit(onSubmit)}>
+            <div className="contact-field">
+              <label htmlFor="name" className="mb-2 block text-sm font-medium text-[var(--color-text-secondary)]">
                 {t.contact.nameLabel}
               </label>
               <input
                 id="name"
+                autoComplete="name"
                 {...register("name", { required: true })}
-                className={`w-full px-4 py-3 bg-[var(--color-bg-glass)] border rounded-xl text-[var(--color-text-primary)] placeholder:text-[var(--color-text-muted)] outline-none transition-all ${
-                  errors.name
-                    ? "border-red-500 focus:border-red-500"
-                    : "border-[var(--color-border)] focus:border-[#1ae66b] focus:ring-2 focus:ring-[rgba(26,230,107,0.3)]"
-                }`}
+                aria-invalid={!!errors.name}
+                className={fieldClass(!!errors.name)}
                 placeholder={t.contact.namePlaceholder}
               />
             </div>
 
-            <div>
-              <label
-                htmlFor="email"
-                className="block text-sm font-medium text-[var(--color-text-secondary)] mb-2"
-              >
+            <div className="contact-field">
+              <label htmlFor="email" className="mb-2 block text-sm font-medium text-[var(--color-text-secondary)]">
                 {t.contact.emailLabel}
               </label>
               <input
                 id="email"
                 type="email"
+                autoComplete="email"
                 {...register("email", { required: true })}
-                className={`w-full px-4 py-3 bg-[var(--color-bg-glass)] border rounded-xl text-[var(--color-text-primary)] placeholder:text-[var(--color-text-muted)] outline-none transition-all ${
-                  errors.email
-                    ? "border-red-500 focus:border-red-500"
-                    : "border-[var(--color-border)] focus:border-[#1ae66b] focus:ring-2 focus:ring-[rgba(26,230,107,0.3)]"
-                }`}
+                aria-invalid={!!errors.email}
+                className={fieldClass(!!errors.email)}
                 placeholder={t.contact.emailPlaceholder}
               />
             </div>
 
-            <div>
-              <label
-                htmlFor="message"
-                className="block text-sm font-medium text-[var(--color-text-secondary)] mb-2"
-              >
+            <div className="contact-field">
+              <label htmlFor="message" className="mb-2 block text-sm font-medium text-[var(--color-text-secondary)]">
                 {t.contact.messageLabel}
               </label>
               <textarea
                 id="message"
                 {...register("message", { required: true })}
+                aria-invalid={!!errors.message}
                 rows={5}
-                className={`w-full px-4 py-3 bg-[var(--color-bg-glass)] border rounded-xl text-[var(--color-text-primary)] placeholder:text-[var(--color-text-muted)] outline-none transition-all resize-y min-h-[140px] ${
-                  errors.message
-                    ? "border-red-500 focus:border-red-500"
-                    : "border-[var(--color-border)] focus:border-[#1ae66b] focus:ring-2 focus:ring-[rgba(26,230,107,0.3)]"
-                }`}
+                className={`${fieldClass(!!errors.message)} min-h-[140px] resize-none`}
                 placeholder={t.contact.messagePlaceholder}
               />
             </div>
 
-            <div className="flex justify-end">
+            <div className="flex justify-end pt-3">
               <button
+                ref={sendRef}
                 type="submit"
                 disabled={isSubmitting}
-                className={`inline-flex items-center gap-2 px-8 py-4 rounded-xl bg-transparent border border-[var(--color-border)] text-[#1ae66b] font-medium transition-all duration-300 hover:-translate-y-0.5 hover:border-[#1ae66b] hover:shadow-lg disabled:opacity-50 disabled:cursor-not-allowed ${
-                  language === "ar" ? "flex-row-reverse" : ""
-                }`}
+                data-sending={isSubmitting}
+                className="send group inline-flex h-14 items-center justify-center gap-2.5 rounded-full px-7 font-semibold disabled:cursor-progress"
               >
-                {isSubmitting ? (
-                  <span>{t.contact.sending}</span>
-                ) : (
-                  <>
-                    <SendIcon
-                      className={language === "ar" ? "rotate-180" : ""}
-                    />
-                    {t.contact.send}
-                  </>
-                )}
+                <span ref={planeRef} className="send-plane inline-flex">
+                  <SendIcon className="transition-[translate] duration-300 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 rtl:-scale-x-100 rtl:group-hover:-translate-x-0.5" />
+                </span>
+                {/* Both labels hold their space: the outline is drawn to size. */}
+                <span className="grid *:[grid-area:1/1]">
+                  <span className={isSubmitting ? "invisible" : ""}>{t.contact.send}</span>
+                  <span className={isSubmitting ? "" : "invisible"}>{t.contact.sending}</span>
+                </span>
               </button>
             </div>
           </form>
 
           {/* Contact Information */}
-          <div className="w-full md:w-1/2 space-y-4 md:mt-8">
-            {contactInfo.map((contact, index) => (
+          <div className="contact-info w-full space-y-4 md:mt-8 md:w-1/2">
+            {contactInfo.map((contact) => (
               <a
-                key={index}
+                key={contact.href}
                 href={contact.href}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="group glass flex items-center gap-4 p-4 rounded-xl transition-all duration-300 hover:border-[#1ae66b] hover:translate-x-2 hover:bg-[var(--color-bg-tertiary)]"
+                className="group glass flex items-center gap-4 rounded-xl p-4 transition-[translate,border-color,background-color] duration-300 hover:translate-x-2 hover:border-[#1ae66b] hover:bg-[var(--color-bg-tertiary)] rtl:hover:-translate-x-2"
               >
-                <div className="w-12 h-12 rounded-xl bg-transparent border border-[var(--color-border)] flex items-center justify-center text-[#1ae66b] flex-shrink-0 transition-colors duration-300 group-hover:border-[#1ae66b]">
+                <div className="flex h-12 w-12 flex-shrink-0 items-center justify-center rounded-xl border border-[var(--color-border)] text-[var(--color-thread)] transition-colors duration-300 group-hover:border-[var(--color-thread)] group-hover:bg-[var(--color-thread)] group-hover:text-black">
                   {contact.icon}
                 </div>
                 <div className="min-w-0">
-                  <p className="text-sm text-[var(--color-text-muted)]">
-                    {contact.label}
-                  </p>
-                  <p className="text-[var(--color-text-primary)] font-medium truncate">
-                    {contact.value}
-                  </p>
+                  <p className="text-sm text-[var(--color-text-secondary)]">{contact.label}</p>
+                  <p className="truncate font-medium text-[var(--color-text-primary)]">{contact.value}</p>
                 </div>
               </a>
             ))}
@@ -340,19 +296,41 @@ const Contact = () => {
       </div>
 
       {/* Scroll to Top Button */}
-      <div className="flex justify-start mt-32 px-6">
+      <div className="relative z-10 mt-24 flex justify-start px-6">
         <button
-          onClick={() => {
-            const hero = document.querySelector("#home");
-            if (hero) hero.scrollIntoView({ behavior: "smooth" });
-          }}
-          className="group w-14 h-14 rounded-full bg-transparent border border-[#1ae66b] flex items-center justify-center text-[#1ae66b] transition-all duration-300 hover:-translate-y-1 hover:border-[#1ae66b]"
+          onClick={() => scrollToSection("#home")}
+          className="group flex h-14 w-14 items-center justify-center rounded-full border border-[var(--color-thread)] text-[var(--color-thread)] transition-colors duration-300 hover:bg-[var(--color-thread)] hover:text-black"
           aria-label="Scroll to top"
         >
-          <KeyboardArrowUpIcon sx={{ fontSize: 28 }} />
+          <KeyboardArrowUpIcon
+            className="transition-transform duration-300 group-hover:-translate-y-1"
+            sx={{ fontSize: 28 }}
+          />
         </button>
       </div>
     </section>
   );
 };
+
+/**
+ * Once around a pill-shaped outline, starting on the top edge at its far end
+ * and heading back along it, which is how the line arrives.
+ */
+function pill(x: number, y: number, w: number, h: number) {
+  const r = h / 2;
+  const flat = w - h;
+  const cap = Math.PI * r;
+  const total = 2 * (flat + cap);
+  return (u: number): [number, number] => {
+    let d = u * total;
+    if (d <= flat) return [x + r + flat - d, y];
+    d -= flat;
+    if (d <= cap) return [x + r - Math.sin(d / r) * r, y + r - Math.cos(d / r) * r];
+    d -= cap;
+    if (d <= flat) return [x + r + d, y + h];
+    d -= flat;
+    return [x + r + flat + Math.sin(d / r) * r, y + r + Math.cos(d / r) * r];
+  };
+}
+
 export default Contact;

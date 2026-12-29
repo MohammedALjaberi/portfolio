@@ -7,14 +7,23 @@ interface PortfolioState {
   activeSection: string;
   isScrolled: boolean;
   isMobileMenuOpen: boolean;
+  isMusicOn: boolean;
+  /** The visitor's own theme, while the music has borrowed the page. */
+  ownTheme: "light" | "dark" | null;
 
   toggleTheme: () => void;
+  borrowTheme: () => void;
+  returnTheme: () => void;
   toggleLanguage: () => void;
   setActiveSection: (section: string) => void;
   setIsScrolled: (scrolled: boolean) => void;
   setIsMobileMenuOpen: (isOpen: boolean) => void;
   toggleMobileMenu: () => void;
+  setMusicOn: (isOn: boolean) => void;
 }
+
+const opposite = (theme: "light" | "dark") => (theme === "dark" ? "light" : "dark");
+const applyTheme = (theme: string) => document.documentElement.setAttribute("data-theme", theme);
 
 const usePortfolioStore = create<PortfolioState>()(
   persist(
@@ -24,13 +33,30 @@ const usePortfolioStore = create<PortfolioState>()(
       activeSection: "#home",
       isScrolled: false,
       isMobileMenuOpen: false,
+      isMusicOn: false,
+      ownTheme: null,
 
       toggleTheme: () =>
         set((state) => {
-          const newTheme = state.theme === "dark" ? "light" : "dark";
+          const newTheme = opposite(state.theme);
           // Apply theme to DOM
-          document.documentElement.setAttribute("data-theme", newTheme);
-          return { theme: newTheme };
+          applyTheme(newTheme);
+          // Choosing one during the music makes it theirs.
+          return { theme: newTheme, ownTheme: null };
+        }),
+
+      borrowTheme: () =>
+        set((state) => {
+          const theme = opposite(state.theme);
+          applyTheme(theme);
+          return { theme, ownTheme: state.theme };
+        }),
+
+      returnTheme: () =>
+        set((state) => {
+          if (!state.ownTheme) return {};
+          applyTheme(state.ownTheme);
+          return { theme: state.ownTheme, ownTheme: null };
         }),
 
       toggleLanguage: () =>
@@ -47,9 +73,15 @@ const usePortfolioStore = create<PortfolioState>()(
       setIsMobileMenuOpen: (isOpen) => set({ isMobileMenuOpen: isOpen }),
       toggleMobileMenu: () =>
         set((state) => ({ isMobileMenuOpen: !state.isMobileMenuOpen })),
+      setMusicOn: (isOn) => set({ isMusicOn: isOn }),
     }),
     {
       name: "portfolio-storage",
+      // Music never starts by itself, and a borrowed theme isn't a preference.
+      partialize: (state) => {
+        const { isMusicOn: _, ownTheme, ...kept } = state;
+        return { ...kept, theme: ownTheme ?? state.theme };
+      },
       onRehydrateStorage: () => (state) => {
         // Apply theme and language immediately after rehydration
         if (state) {

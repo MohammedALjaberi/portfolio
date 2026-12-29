@@ -1,241 +1,242 @@
-import { useEffect, useRef } from "react";
-import { gsap } from "gsap";
-import { TextPlugin } from "gsap/TextPlugin";
+import { useRef } from "react";
 import KeyboardArrowDownIcon from "@mui/icons-material/KeyboardArrowDown";
+import PlayArrowRoundedIcon from "@mui/icons-material/PlayArrowRounded";
 import usePortfolioStore from "../../store/usePortfolioStore";
 import { TRANS } from "../../constants/translations";
+import { gsap, ScrollTrigger, REFRESH_ORDER } from "../../motion/gsap";
+import { Thread } from "../../motion/thread";
+import { useScene } from "../../motion/useScene";
+import { Letters, Words } from "../../motion/Words";
+import { kashidaName, weightName } from "../../motion/livingName";
 
-// Register TextPlugin
-gsap.registerPlugin(TextPlugin);
+/** The entrance plays once per visit, not every time the language changes. */
+let introduced = false;
+
+/** Arabic words get a box whose width can follow the stretching kashida. */
+const ArabicName = ({ text }: { text: string }) => (
+  <span aria-hidden="true">
+    {text.split(" ").map((word, i) => (
+      // Its length keeps changing, so on phones the line break has to be fixed.
+      <span key={i} className="max-sm:block">
+        {i > 0 && " "}
+        <span className="name-word">
+          <span className="name-ink">{word}</span>
+        </span>
+      </span>
+    ))}
+  </span>
+);
 
 const Hero = () => {
-  const { language } = usePortfolioStore();
+  const language = usePortfolioStore((state) => state.language);
+  const isMusicOn = usePortfolioStore((state) => state.isMusicOn);
+  const setMusicOn = usePortfolioStore((state) => state.setMusicOn);
   const t = TRANS[language];
+  const [wave, ...greeting] = t.hero.greeting.split(" ");
 
   const heroRef = useRef<HTMLElement>(null);
-  const orb1Ref = useRef<HTMLDivElement>(null);
-  const orb2Ref = useRef<HTMLDivElement>(null);
+  const threadRef = useRef<SVGSVGElement>(null);
+  const glowRef = useRef<HTMLDivElement>(null);
 
-  // Refs for text elements
-  const greetingRef = useRef<HTMLParagraphElement>(null);
-  const nameTextRef = useRef<HTMLSpanElement>(null); // Changed to target span inside h1
-  const titleTextRef = useRef<HTMLSpanElement>(null);
-  const bioRef = useRef<HTMLParagraphElement>(null);
+  useScene(
+    heroRef,
+    ({ root, wide, still, one, all }) => {
+      const title = one(".hero-title");
+      const scrollHint = one(".hero-scroll");
 
-  const underlineRef = useRef<HTMLSpanElement>(null);
-  const scrollRef = useRef<HTMLDivElement>(null);
+      const thread = new Thread({
+        root,
+        svg: threadRef.current!,
+        glow: glowRef.current,
+        route: (pen, { W, H, box }) => {
+          const line = box(title);
+          const y = line.bottom + H * 0.012;
+          pen.start(line.x, y + 3, -4);
+          pen.to(line.end, y, 3, 0.3).mark("underline");
+          if (wide) {
+            const low = H - y;
+            pen
+              .to(W * 0.785, y + low * 0.16, -24, 0.35)
+              .loop(low * 0.13, -1, W * 0.016)
+              .to(W * 0.89, y + low * 0.36, 96, 0.5)
+              .to(W * 0.7, y + low * 0.74, 176, 0.42)
+              .to(W * 0.5, H, 90, 0.5);
+          } else {
+            pen
+              .to(W - 12, y + 74, 91, 0.6)
+              .to(W - 14, H * 0.84, 94, 0.3)
+              .to(W * 0.5, H, 90, 0.5);
+          }
+        },
+      });
 
-  // GSAP animations on mount
-  useEffect(() => {
-    const ctx = gsap.context(() => {
-      // Initial state - hide elements
-      if (scrollRef.current) {
-        gsap.set(scrollRef.current, {
+      if (still) {
+        return thread.live(() => thread.draw(thread.length));
+      }
+
+      const name = language === "ar" ? kashidaName(one("h1")) : weightName(one("h1"));
+
+      // The underline is drawn by the entrance; everything after it by scrolling.
+      const underline = { drawn: introduced ? 1 : 0 };
+      let pace: (progress: number) => number = () => 0;
+      let away = 0;
+      const render = () => {
+        const start = thread.marks.underline ?? 0;
+        thread.draw(start * underline.drawn + (pace(away) - start));
+      };
+      const leave = ScrollTrigger.create({
+        trigger: root,
+        start: "top top",
+        end: "bottom 85%",
+        refreshPriority: REFRESH_ORDER.hero,
+        onUpdate: (self) => {
+          away = self.progress;
+          render();
+        },
+      });
+      thread.guide = { trigger: leave, lengthAt: (progress) => pace(progress) };
+      const stopThread = thread.live(() => {
+        pace = thread.pace("y", thread.marks.underline, thread.length, 0.35);
+        away = leave.progress;
+        name.measure();
+        render();
+      });
+
+      // As the line pulls away it takes the ink of the name with it.
+      gsap
+        .timeline({
+          scrollTrigger: {
+            trigger: root,
+            start: "top top",
+            end: "bottom 25%",
+            scrub: true,
+            refreshPriority: REFRESH_ORDER.hero,
+            onUpdate: (self) => name.drain(self.progress),
+          },
+        })
+        .to(scrollHint, { opacity: 0, duration: 0.12 }, 0)
+        .to(all(".hero-drift"), { yPercent: -14, ease: "none", duration: 1 }, 0);
+
+      const words = all(".hero-title .word, .hero-bio .word");
+      const intro = gsap.timeline({ paused: true, defaults: { ease: "power3.out" } });
+      intro
+        .set(root.querySelector(".hero-copy"), { visibility: "visible" })
+        .call(() => name.enter())
+        .from(all("h1 .letter, h1 .name-word"), {
           opacity: 0,
-          y: 50,
+          filter: "blur(12px)",
+          duration: 0.8,
+          stagger: language === "ar" ? 0.16 : 0.028,
+          clearProps: "filter,opacity",
+        })
+        .from(".hero-greeting", { opacity: 0, y: 12, duration: 0.6 }, 0.1)
+        .from(
+          words,
+          {
+            opacity: 0,
+            filter: "blur(8px)",
+            y: 8,
+            duration: 0.6,
+            stagger: 0.012,
+            clearProps: "filter,opacity,transform",
+          },
+          0.35,
+        )
+        .to(underline, { drawn: 1, duration: 0.8, ease: "power2.inOut", onUpdate: render }, 0.5)
+        .from([".hero-invite", ".hero-hint"], { opacity: 0, y: -10, duration: 0.6, clearProps: "opacity,transform" }, 1.1);
+      gsap.fromTo(
+        ".hero-wave",
+        { rotation: -8 },
+        { rotation: 16, duration: 0.22, repeat: 7, yoyo: true, ease: "sine.inOut", delay: 0.7, clearProps: "transform" },
+      );
+      gsap.to(".hero-arrow", { y: 8, duration: 1, ease: "sine.inOut", repeat: -1, yoyo: true });
+
+      let alive = true;
+      if (introduced) {
+        intro.progress(1);
+      } else {
+        // Never hold the page hostage to a font download.
+        const family = language === "ar" ? "TheYearofHandicrafts" : "Onest";
+        const patience = new Promise((done) => setTimeout(done, 700));
+        const font = document.fonts.load(`800 1em ${family}`, t.hero.name);
+        Promise.race([font, patience]).then(() => {
+          if (!alive) return;
+          introduced = true;
+          name.measure();
+          intro.play();
         });
       }
 
-      // Set initial states for text elements (empty for typewriter effect)
-      gsap.set(greetingRef.current, { text: "" });
-      gsap.set(nameTextRef.current, { text: "" });
-      gsap.set(titleTextRef.current, { text: "" });
-      gsap.set(bioRef.current, { text: "" });
+      const onMove = (e: PointerEvent) => {
+        if (e.pointerType === "mouse") name.point({ x: e.clientX, y: e.clientY });
+      };
+      const onLeave = () => name.point(null);
+      root.addEventListener("pointermove", onMove, { passive: true });
+      root.addEventListener("pointerleave", onLeave);
 
-      gsap.set(underlineRef.current, { scaleX: 0, opacity: 0 });
-
-      // Animate background orbs
-      gsap.to(orb1Ref.current, {
-        x: 100,
-        y: -50,
-        scale: 1.2,
-        duration: 8,
-        ease: "sine.inOut",
-        repeat: -1,
-        yoyo: true,
-      });
-
-      gsap.to(orb2Ref.current, {
-        x: -80,
-        y: 60,
-        scale: 0.8,
-        duration: 10,
-        ease: "sine.inOut",
-        repeat: -1,
-        yoyo: true,
-        delay: 1,
-      });
-
-      // Main entrance timeline
-      const mainTl = gsap.timeline({
-        defaults: { ease: "none" }, // 'none' ease is best for typewriter
-        delay: 0.1,
-      });
-
-      // 1. Orbs fade in
-      mainTl.fromTo(
-        [orb1Ref.current, orb2Ref.current],
-        { opacity: 0, scale: 0 },
-        {
-          opacity: 0.5,
-          scale: 1,
-          duration: 1,
-          stagger: 0.2,
-          ease: "power2.out",
-        }
-      );
-
-      // 2. Greeting Typewriter
-      mainTl.to(greetingRef.current, {
-        text: t.hero.greeting,
-        duration: 0.4,
-      });
-
-      // 3. Name Typewriter
-      mainTl.to(nameTextRef.current, {
-        text: t.hero.name,
-        duration: 1.2,
-      });
-
-      // 4. Title Typewriter
-      mainTl.to(titleTextRef.current, {
-        text: t.hero.title,
-        duration: 1,
-      });
-
-      // 5. Underline expands out (visual accent)
-      mainTl.to(underlineRef.current, {
-        scaleX: 1,
-        opacity: 1,
-        duration: 0.6,
-        ease: "power2.out",
-      });
-
-      // 6. Bio Typewriter
-      mainTl.to(bioRef.current, {
-        text: {
-          value: t.hero.bio,
-          delimiter: "",
-        },
-        duration: 3.5, // Natural reading speed
-      });
-
-      // 7. CTA Buttons
-
-      // 8. Scroll Indicator
-      mainTl.to(
-        scrollRef.current,
-        {
-          opacity: 1,
-          y: 0,
-          duration: 0.6,
-          ease: "power2.out",
-        },
-        "-=0.2"
-      );
-
-      // Continuous scroll indicator bounce
-      if (scrollRef.current) {
-        gsap.to(scrollRef.current.querySelector(".scroll-arrow"), {
-          y: 10,
-          duration: 1,
-          ease: "power2.inOut",
-          repeat: -1,
-          yoyo: true,
-          delay: 2,
-        });
-      }
-    }, heroRef);
-
-    return () => ctx.revert();
-  }, [language]); // Re-run animation when language changes
-
-  // Hide scroll indicator on scroll
-  useEffect(() => {
-    const handleScroll = () => {
-      if (!scrollRef.current) return;
-      const maxScroll = window.innerHeight;
-      const opacity = Math.max(0, 1 - window.scrollY / (maxScroll * 0.8)); // Fade out by 80% of view
-
-      gsap.to(scrollRef.current, {
-        opacity: opacity,
-        duration: 0.1, // Quick response for direct control
-        overwrite: "auto",
-      });
-    };
-
-    window.addEventListener("scroll", handleScroll);
-    return () => window.removeEventListener("scroll", handleScroll);
-  }, []);
+      return () => {
+        alive = false;
+        root.removeEventListener("pointermove", onMove);
+        root.removeEventListener("pointerleave", onLeave);
+        name.destroy();
+        stopThread();
+      };
+    },
+    [language],
+  );
 
   return (
     <section
       id="home"
       ref={heroRef}
-      className="min-h-screen flex items-center justify-center pt-20 relative overflow-hidden"
+      className="relative flex min-h-svh items-center justify-center pt-20"
     >
-      {/* Background orbs */}
-      <div
-        ref={orb1Ref}
-        className="absolute w-[300px] md:w-[500px] h-[300px] md:h-[500px] rounded-full bg-[#1ae66b] blur-[80px] md:blur-[100px] opacity-0 top-[5%] left-[-20%] md:left-[-15%]"
-      ></div>
-      <div
-        ref={orb2Ref}
-        className="absolute w-[250px] md:w-[400px] h-[250px] md:h-[400px] rounded-full bg-[#ffffff] blur-[80px] md:blur-[100px] opacity-0 bottom-[10%] md:bottom-[5%] right-[-15%] md:right-[-10%]"
-      ></div>
+      <div ref={glowRef} className="thread-glow" />
 
-      {/* Decorative dots */}
-      <div className="absolute top-[20%] right-[15%] w-2 h-2 rounded-full bg-[#1ae66b] animate-pulse"></div>
-      <div className="absolute bottom-[30%] left-[10%] w-3 h-3 rounded-full bg-[#ffffff] animate-pulse delay-500"></div>
+      <div className="hero-copy relative z-10 w-full px-6 pb-16 text-center" key={language}>
+        <div className="hero-drift">
+          <p className="hero-greeting mb-3 text-lg font-semibold md:text-2xl">
+            <span className="hero-wave inline-block origin-[70%_80%]">{wave}</span> {greeting.join(" ")}
+          </p>
 
-      <div className="max-w-[900px] mx-auto px-6 text-center relative z-10">
-        {/* Greeting */}
-        <p
-          ref={greetingRef}
-          className="text-lg md:text-xl text-[#1ae66b] font-semibold mb-4 tracking-wider uppercase h-[28px]"
-        >
-          {/* Text typed by GSAP */}
-        </p>
-
-        {/* Name */}
-        <h1 className="text-4xl md:text-6xl lg:text-7xl font-extrabold mb-6 leading-tight md:leading-normal min-h-[120px] md:min-h-[90px] flex items-center justify-center">
-          <span ref={nameTextRef} className="text-[var(--color-text-primary)]">
-            {/* Text typed by GSAP */}
-          </span>
-        </h1>
-
-        {/* Title */}
-        <div className="mb-8 min-h-[60px] md:min-h-[50px] flex justify-center items-center">
-          <h2 className="text-2xl md:text-4xl font-bold relative inline-block leading-tight md:leading-normal">
-            <span className="gradient-text">
-              <span ref={titleTextRef}>{/* Typed text */}</span>
-            </span>
-            <span
-              ref={underlineRef}
-              className="absolute -bottom-2 left-0 w-full h-1 bg-gradient-to-r from-[#1ae66b] to-[#ffffff] rounded-full origin-left"
-            ></span>
-          </h2>
+          <h1
+            aria-label={t.hero.name}
+            className="mx-auto mb-5 font-extrabold tracking-[-0.035em] sm:whitespace-nowrap ltr:max-w-[7em] ltr:text-[15.4vw] ltr:leading-[0.98] sm:ltr:max-w-none sm:ltr:text-[clamp(3.25rem,8.1vw,9rem)] rtl:text-[13vw] rtl:leading-[1.5] rtl:tracking-normal sm:rtl:text-[clamp(4.5rem,9.6vw,10.5rem)] sm:rtl:leading-[1.4]"
+          >
+            {language === "ar" ? <ArabicName text={t.hero.name} /> : <Letters text={t.hero.name} />}
+          </h1>
         </div>
 
-        {/* Bio */}
-        <p
-          ref={bioRef}
-          className="text-base md:text-xl text-[var(--color-text-secondary)] max-w-[650px] mx-auto mb-12 leading-relaxed min-h-[160px] md:min-h-[90px]"
-        >
-          {/* Text typed by GSAP */}
+        <h2 className="hero-title inline-block text-[clamp(1.6rem,3.1vw,2.9rem)] font-semibold leading-tight">
+          <Words text={t.hero.title} />
+        </h2>
+
+        <p className="hero-bio mx-auto mt-12 max-w-[min(620px,100vw-4.5rem)] text-base leading-relaxed text-[var(--color-text-secondary)] md:mt-14 md:text-xl">
+          <Words text={t.hero.bio} />
         </p>
+
+        {/* The entrance fades the wrapper; the button fades by itself once the music is on. */}
+        <div className="hero-invite mt-9">
+          <button
+            type="button"
+            onClick={() => setMusicOn(true)}
+            inert={isMusicOn}
+            className="hero-play group inline-flex items-center gap-2.5 rounded-full border border-[var(--color-border)] bg-[var(--color-bg-primary)] py-2 pe-5 ps-2 text-sm font-semibold transition-[opacity,border-color] duration-300 hover:border-[var(--color-thread)] md:text-base inert:opacity-0"
+          >
+            <span className="flex h-9 w-9 items-center justify-center rounded-full bg-[var(--color-thread)] text-black transition-[scale] duration-300 group-hover:scale-110">
+              <PlayArrowRoundedIcon sx={{ fontSize: 24 }} />
+            </span>
+            {t.music.play}
+          </button>
+        </div>
       </div>
 
-      {/* Scroll Indicator */}
-      <div
-        ref={scrollRef}
-        className="absolute bottom-10 left-1/2 -translate-x-1/2 flex flex-col items-center gap-3 text-[var(--color-text-muted)]"
-      >
-        <span className="text-sm tracking-widest uppercase hidden md:block">
-          {t.hero.scroll}
-        </span>
-        <div className="scroll-arrow flex flex-col items-center">
-          <KeyboardArrowDownIcon sx={{ fontSize: 28 }} />
+      <svg ref={threadRef} className="thread z-20" aria-hidden="true" />
+
+      <div className="hero-scroll motion-reduce:hidden absolute bottom-6 left-1/2 z-10 -translate-x-1/2 text-[var(--color-text-secondary)]">
+        <div className="hero-hint flex flex-col items-center gap-1">
+          <span className="hidden text-sm md:block">{t.hero.scroll}</span>
+          <KeyboardArrowDownIcon className="hero-arrow" sx={{ fontSize: 26 }} />
         </div>
       </div>
     </section>
