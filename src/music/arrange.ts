@@ -27,6 +27,8 @@ export interface Arrangement {
 const RATE = 60;
 /** How long the page keeps the momentum of an accent, in seconds. */
 const MOMENTUM = 0.13;
+/** How much faster the page goes once the song has broken loose: 2 ** 0.25, a fifth. */
+const LOOSE = 0.25;
 
 export function arrange(stops: Stop[], song: Song): Arrangement {
   const times = land(stops, song);
@@ -76,8 +78,8 @@ function entranceAt(stops: Stop[], drop: number, finale: number) {
   let [best, most, wanted] = [-1, 0, 0];
   stops.forEach(({ takes, entrance = 0 }, i) => {
     wanted += takes;
-    // 1 = one half goes twice as fast as the other.
-    const strain = Math.abs(Math.log2(((drop / wanted) * (total - wanted)) / (finale - drop)));
+    // 0 = just right, 1 = one half goes twice as fast as it should.
+    const strain = Math.abs(Math.log2(((drop / wanted) * (total - wanted)) / (finale - drop)) - LOOSE);
     if (!entrance || strain > 1.2) return;
     const score = 1 + entrance - strain;
     if (score > most) [best, most] = [i, score];

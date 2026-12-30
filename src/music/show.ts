@@ -1,7 +1,7 @@
 /**
  * The show: the song holds the pen.
  *
- * Every frame it asks the player where it is, scrolls the page to the place that
+ * Every frame it asks the song where it is, scrolls the page to the place that
  * belongs to that moment, and passes on the accents that have just sounded. The
  * loudness of the whole song is written into the line beforehand, so the line
  * that is left at the end is a recording of it. Any wheel, touch or key gives
@@ -9,7 +9,7 @@
  */
 import { flushSync } from "react-dom";
 import { ScrollSmoother, ScrollTrigger, gsap } from "../motion/gsap";
-import { music, strike, type Hit } from "../motion/pulse";
+import { music, strike } from "../motion/pulse";
 import { prefersStill, refreshSoon, scrollPosition } from "../motion/scroll";
 import { leadingEnd, line, pluck } from "../motion/thread";
 import { transitionView } from "../motion/viewTransition";
@@ -19,35 +19,30 @@ import { songClock } from "./clock";
 import { createImpact } from "./impact";
 import { programme } from "./programme";
 import { after, type Accent, type Song } from "./score";
-import { createPlayer, type PlayerState } from "./youtube";
+import { playSound, sound } from "./sound";
 
-/**
- * `ready`: loaded, but not asked to start by itself. `waiting`: the browser wants
- * the visitor to press play in the video.
- */
-export type ShowState = "loading" | "ready" | "waiting" | "playing" | "paused" | "over" | "failed";
+export type ShowState = "loading" | "playing" | "paused" | "over" | "failed";
 
 interface ShowOptions {
   song: Song;
-  /** Start as soon as the player is there. */
-  autoplay: boolean;
-  /** Where the video goes. */
-  stage: HTMLElement;
   /** Full-window canvas for the shock waves. */
   canvas: HTMLCanvasElement;
   onState: (state: ShowState) => void;
   /** Whether the music is moving the page, or the reader is. */
   onLead: (leads: boolean) => void;
-  /** Every frame: how far the song is, 0…1, and how hard it was just struck. */
-  onFrame: (progress: number, punch: number) => void;
-  /** The line is about to run into the video. */
-  onCollision: () => void;
+  /** Every frame: the second the song is at, and how hard it was just struck. */
+  onFrame: (time: number, punch: number) => void;
 }
 
 export type Show = ReturnType<typeof startShow>;
 
-/** Seconds it takes the page to catch up with the song after a jump. */
-const GLIDE = 1.4;
+/**
+ * How firmly the page is drawn to where the song is. After a jump it takes about
+ * a second to get there; when somebody drags along the song it is right behind.
+ */
+const PULL = { jump: 4.5, drag: 9 };
+/** Seconds the sound waits before it follows somebody dragging along the song. */
+const PATIENCE = 0.08;
 /** A picture takes a frame or two to reach the screen, so it is sent off early. */
 const AHEAD = 0.025;
 /** Accents harder than this shake the page as well as the line. */
@@ -56,18 +51,16 @@ const HARD = 0.6;
 const SLIP = 2;
 /** Seconds a page needs to find its feet after the window changed. */
 const UPHEAVAL = 0.8;
-/** Px the page may jump when a new layout puts the same moment somewhere else. */
-const LEAP = 30;
 
 const SCROLL_KEYS = ["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " ", "Tab"];
 
-export function startShow({ song, autoplay, stage, canvas, onState, onLead, onFrame, onCollision }: ShowOptions) {
+export function startShow({ song, canvas, onState, onLead, onFrame }: ShowOptions) {
   const still = prefersStill();
   const impact = createImpact(canvas);
   const clock = songClock();
   const accentTimes = song.accents.map(({ time }) => time);
 
-  let state: ShowState = "loading";
+  let state: ShowState = sound.error ? "failed" : sound.paused ? "paused" : sound.readyState > 2 ? "playing" : "loading";
   let arrangement: Arrangement | null = null;
   let stale = true;
   let rewound = false;
@@ -75,9 +68,10 @@ export function startShow({ song, autoplay, stage, canvas, onState, onLead, onFr
   let punch = 0;
   let led = !still;
   let pausedForThem = false;
-  /** Loudness as it is being heard right now, while listening to a new song. */
-  let liveEnergy: number | null = null;
-  let glide = { from: scrollPosition(), progress: 0 };
+  /** How far the page is from where the song wants it, and how fast that changes. */
+  const gap = { px: scrollPosition(), speed: 0 };
+  /** Where somebody is dragging the song to, until the sound has followed. */
+  let sought: number | null = null;
   /** Where the page was last put. */
   let placed: number | null = null;
   let resizedAt = -Infinity;
@@ -89,38 +83,48 @@ export function startShow({ song, autoplay, stage, canvas, onState, onLead, onFr
     onState(now);
   };
 
-  const catchUp = () => (glide = { from: scrollPosition(), progress: 0 });
+  const target = () => arrangement?.scrollAt(clock.time + AHEAD) ?? 0;
+  /** The song or the page is suddenly somewhere else: carry on from here. */
+  const catchUp = () => (gap.px = scrollPosition() - target());
 
-  // --- The player -----------------------------------------------------------
-  let patience: gsap.core.Tween | undefined;
-  const onPlayer = (now: PlayerState) => {
-    if (now === "ready") {
-      if (autoplay) player.play();
-      else become("ready");
-      // Some browsers only allow sound after a press on the video itself.
-      patience = gsap.delayedCall(4, () => state === "loading" && become("waiting"));
-    } else if (now === "playing") {
-      patience?.kill();
+  // --- The sound ------------------------------------------------------------
+  const release = () => (music.leads = false);
+  const reactions = {
+    playing: () => {
       if (state !== "playing") catchUp();
       become("playing");
-    } else if (now === "paused") {
-      become("paused");
-    } else if (now === "over") {
+    },
+    waiting: () => become("loading"),
+    pause: () => sound.ended || become("paused"),
+    ended: () => {
       become("over");
       release();
-    } else if (now === "failed") {
-      patience?.kill();
+    },
+    error: () => {
       become("failed");
       release();
-    }
+    },
   };
-  const player = createPlayer(stage, song.video, onPlayer);
 
-  /** An advertisement may come first; it isn't part of the show. */
-  const isOurs = () => !autoplay || Math.abs(player.duration() - song.duration) < 2.5;
+  /** Go to another moment, without playing what lies in between. */
+  const jump = (time: number) => {
+    clock.time = time;
+    next = after(accentTimes, time);
+    catchUp();
+    if (time < (song.drop ?? 0) && store().ownTheme) flip(store().returnTheme);
+  };
+  const bringSound = gsap.delayedCall(PATIENCE, () => {
+    if (sought !== null) sound.currentTime = sought;
+    sought = null;
+  });
+  const toggle = () => {
+    if (!sound.paused) return sound.pause();
+    // Once more, from the top.
+    if (state === "over") music.leads = !still;
+    playSound();
+  };
 
   // --- Who moves the page ---------------------------------------------------
-  const release = () => (music.leads = false);
   const takeOver = (event: Event) => {
     if (event instanceof WheelEvent && Math.abs(event.deltaY) < 3) return;
     if (event instanceof KeyboardEvent && !SCROLL_KEYS.includes(event.key)) return;
@@ -128,8 +132,8 @@ export function startShow({ song, autoplay, stage, canvas, onState, onLead, onFr
     release();
   };
   /**
-   * The scrollbar, find in page, or a swipe that starts on the video: none of them
-   * get here as a wheel or a touch, but the page isn't where it was put.
+   * The scrollbar or find in page: they don't get here as a wheel or a touch, but
+   * the page isn't where it was put.
    */
   const onScroll = () => {
     if (!music.leads || stale || placed === null || gsap.ticker.time - resizedAt < UPHEAVAL) return;
@@ -149,13 +153,16 @@ export function startShow({ song, autoplay, stage, canvas, onState, onLead, onFr
   };
 
   const lead = (elapsed: number) => {
-    if (state === "paused" || state === "over" || state === "failed") return;
-    const target = arrangement?.scrollAt(clock.time + AHEAD) ?? 0;
-    glide.progress = Math.min(1, glide.progress + elapsed / GLIDE);
-    const t = glide.progress;
-    const eased = t * t * t * (t * (6 * t - 15) + 10);
-    scrollTo(glide.from + (target - glide.from) * eased);
-    if (!rewound && glide.progress === 1) {
+    const isThere = Math.abs(gap.px) < 1;
+    if (state === "paused" && isThere) return;
+    // A spring that never overshoots, and takes any number of jumps in its stride.
+    const pull = sought === null ? PULL.jump : PULL.drag;
+    const push = gap.speed + pull * gap.px;
+    const fading = Math.exp(-pull * elapsed);
+    gap.px = (gap.px + push * elapsed) * fading;
+    gap.speed = (gap.speed - pull * push * elapsed) * fading;
+    scrollTo(target() + gap.px);
+    if (!rewound && isThere) {
       rewound = true;
       setTheScene();
     }
@@ -168,7 +175,7 @@ export function startShow({ song, autoplay, stage, canvas, onState, onLead, onFr
     stale = false;
     arrangement = arrange(stops, song);
     engrave(arrangement, song);
-    if (Math.abs(arrangement.scrollAt(clock.time + AHEAD) - scrollPosition()) > LEAP) catchUp();
+    catchUp();
   };
   const onRefresh = () => {
     stale = true;
@@ -179,7 +186,7 @@ export function startShow({ song, autoplay, stage, canvas, onState, onLead, onFr
   const flip = (change: () => void) => {
     transitionView("theme", () => flushSync(change), leadingEnd().tipInView());
   };
-  const play = (accent: Accent | Hit) => {
+  const play = (accent: Accent) => {
     pluck(accent);
     strike(accent);
     punch = Math.max(punch, accent.power);
@@ -200,18 +207,12 @@ export function startShow({ song, autoplay, stage, canvas, onState, onLead, onFr
     const elapsed = Math.min(1, (now - before) / 1000);
     before = now;
 
-    const sounding = state === "playing" && isOurs();
-    if (sounding && clock.follow(player.time(), elapsed)) {
-      // Somebody moved the playhead: go there, without playing what was skipped.
-      next = after(accentTimes, clock.time);
-      catchUp();
-      if (clock.time < (song.drop ?? 0) && store().ownTheme) flip(store().returnTheme);
-    }
-    if (still) return onFrame(clock.time / song.duration, 0);
+    const sounding = state === "playing";
+    if (sounding && sought === null && clock.follow(sound.currentTime, elapsed)) jump(clock.time);
+    if (still) return onFrame(clock.time, 0);
 
     music.on = sounding;
-    const isNews = liveEnergy !== null && !song.knows(clock.time);
-    const energy = !sounding ? 0 : isNews ? liveEnergy! : song.energyAt(clock.time);
+    const energy = sounding ? song.energyAt(clock.time) : 0;
     music.energy += (energy - music.energy) * (1 - Math.exp(-elapsed / 0.09));
     music.beat = song.beatAt(clock.time);
     if (stale) rearrange();
@@ -219,32 +220,23 @@ export function startShow({ song, autoplay, stage, canvas, onState, onLead, onFr
     if (led !== music.leads) onLead((led = music.leads));
     while (sounding && accentTimes[next] <= clock.time + AHEAD) play(song.accents[next++]);
     punch *= Math.exp(-elapsed / 0.12);
-    onFrame(clock.time / song.duration, punch);
+    onFrame(clock.time, punch);
   };
-
-  /** Checked now and then: measuring where things are isn't free. */
-  const watch = gsap.delayedCall(0.2, () => {
-    watch.restart(true);
-    if (!music.on || !line.length) return;
-    const { x, y } = leadingEnd().tipInView();
-    const card = stage.getBoundingClientRect();
-    const near = 70;
-    if (x > card.left - near && x < card.right + near && y > card.top - near && y < card.bottom + near) onCollision();
-  });
 
   // A tab nobody is looking at shouldn't be making sound.
   const onVisibility = () => {
     if (document.hidden) {
       pausedForThem = state === "playing";
-      player.pause();
+      sound.pause();
     } else if (pausedForThem) {
-      player.play();
+      playSound();
     }
   };
 
   music.leads = !still;
   onLead(!still);
-  makeRoom(still ? 0 : 1);
+  onState(state);
+  Object.entries(reactions).forEach(([type, react]) => sound.addEventListener(type, react));
   gsap.ticker.add(tick, false, true);
   ScrollTrigger.addEventListener("refresh", onRefresh);
   document.addEventListener("visibilitychange", onVisibility);
@@ -254,58 +246,38 @@ export function startShow({ song, autoplay, stage, canvas, onState, onLead, onFr
   window.addEventListener("resize", onResize);
 
   return {
+    toggle,
+    seek(time: number) {
+      if (state === "over") {
+        sound.currentTime = time;
+        return toggle();
+      }
+      sought = time;
+      jump(time);
+      bringSound.restart(true);
+    },
     /** Let the music move the page again. */
     follow() {
+      gap.speed = 0;
       catchUp();
       placed = null;
       music.leads = true;
-      if (state === "paused") player.play();
-    },
-    player,
-    /** From the top. */
-    begin() {
-      become("loading");
-      music.leads = !still;
-      player.seek(0);
-      player.play();
-    },
-    /** What is being heard this very moment, for a song that isn't known yet. */
-    live: {
-      loudness: (energy: number) => {
-        liveEnergy = energy;
-      },
-      accent: (hit: Hit) => {
-        if (music.on && !song.knows(clock.time)) play(hit);
-      },
+      if (sound.paused) playSound();
     },
     close() {
       gsap.ticker.remove(tick);
-      patience?.kill();
-      watch.kill();
+      bringSound.kill();
+      Object.entries(reactions).forEach(([type, react]) => sound.removeEventListener(type, react));
       ScrollTrigger.removeEventListener("refresh", onRefresh);
       document.removeEventListener("visibilitychange", onVisibility);
       hands.forEach((type) => window.removeEventListener(type, takeOver));
       window.removeEventListener("scroll", onScroll);
       window.removeEventListener("resize", onResize);
       Object.assign(music, { on: false, leads: false, energy: 0, beat: 0 });
-      makeRoom(0);
-      player.destroy();
       impact.destroy();
       if (store().ownTheme) store().returnTheme();
     },
   };
-}
-
-/** Raise the pen above the video, or let it back down. */
-function makeRoom(lift: 0 | 1) {
-  if (music.lift === lift) return;
-  gsap.to(music, {
-    lift,
-    duration: 0.8,
-    ease: "power2.inOut",
-    onUpdate: () => line.forEach(({ guide }) => guide?.redraw?.()),
-    onComplete: refreshSoon,
-  });
 }
 
 /** Back at the top: entrances that have been seen already will play again. */

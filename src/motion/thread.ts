@@ -67,8 +67,6 @@ interface Chunk {
 interface Guide {
   trigger: ScrollTrigger;
   lengthAt: (progress: number) => number;
-  /** For when something other than scrolling moves the tip. */
-  redraw?: () => void;
 }
 
 /** A pluck on its way back up the line, seen from one stretch of it. */

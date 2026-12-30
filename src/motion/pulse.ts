@@ -24,8 +24,6 @@ export const music = {
   energy: 0,
   /** Beats since the start; the fraction is the way through the current one. */
   beat: 0,
-  /** 1 while there is a video at the bottom of the window that needs the room. */
-  lift: 0,
 };
 
 const listeners = new Set<(hit: Hit) => void>();

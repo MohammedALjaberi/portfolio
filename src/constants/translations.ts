@@ -19,12 +19,12 @@ export const TRANS = {
     music: {
       play: "Play with music",
       stop: "Stop the music",
+      pause: "Pause",
+      resume: "Play",
+      seek: "Position in the song",
       label: "Music",
-      hint: "The page follows the song. Scroll any time to take over.",
+      hint: "Scroll any time to take over",
       follow: "Follow the music",
-      waiting: "Press play in the video to start.",
-      failed: "YouTube can't play this song right now.",
-      watch: "Watch on YouTube",
       missing: "The music couldn't be loaded. Reload the page and try again.",
     },
     about: {
@@ -134,12 +134,12 @@ export const TRANS = {
     music: {
       play: "شغّلها مع الموسيقى",
       stop: "إيقاف الموسيقى",
+      pause: "إيقاف مؤقت",
+      resume: "تشغيل",
+      seek: "الموضع في الأغنية",
       label: "الموسيقى",
-      hint: "الصفحة تتبع الأغنية. مرّر في أي وقت لتتولى التحكم.",
+      hint: "مرّر في أي وقت لتتولى التحكم",
       follow: "اتبع الموسيقى",
-      waiting: "اضغط زر التشغيل في الفيديو للبدء.",
-      failed: "تعذّر تشغيل الأغنية من يوتيوب حاليًا.",
-      watch: "شاهدها على يوتيوب",
       missing: "تعذّر تحميل الموسيقى. أعد تحميل الصفحة وحاول مرة أخرى.",
     },
     about: {

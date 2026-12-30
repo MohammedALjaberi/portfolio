@@ -1,9 +1,6 @@
 import { gsap, ScrollTrigger } from "./gsap";
-import { music } from "./pulse";
 import type { Thread } from "./thread";
 
-/** How much higher the pen writes while a video is playing below it. */
-const LIFT = 0.14;
 /** On screens lower than this the pen has to write faster to stay in the picture. */
 const LOW = 640;
 
@@ -42,7 +39,7 @@ export function followScroll(thread: Thread, options: FollowOptions) {
     start: `top ${enter * 100}%`,
     endTrigger: until ?? root,
     // Near the end of the page there may not be enough scroll left to get there.
-    end: until ? () => `clamp(center ${(exit - LIFT * music.lift) * 100}%)` : `bottom ${exit * 100}%`,
+    end: until ? `clamp(center ${exit * 100}%)` : `bottom ${exit * 100}%`,
     refreshPriority: order,
     onUpdate: (self) => render(self, false),
   });
@@ -53,7 +50,7 @@ export function followScroll(thread: Thread, options: FollowOptions) {
     const vh = window.innerHeight;
     // It settles within a screenful of scrolling, or sooner in a short section.
     const share = Math.min(0.3, vh / (end - start));
-    const arriving = interpolate(enter, hold - LIFT * music.lift, settle(Math.min(1, p / share)));
+    const arriving = interpolate(enter, hold, settle(Math.min(1, p / share)));
     const height = interpolate(arriving, leave, settle(Math.max(0, (p - 1) / share + 1)));
     return reach(height * vh - (enter * vh - p * (end - start)));
   }
@@ -65,7 +62,6 @@ export function followScroll(thread: Thread, options: FollowOptions) {
   thread.guide = {
     trigger,
     lengthAt: (progress) => lengthAt(progress, trigger),
-    redraw: () => render(trigger, false),
   };
   return thread.live(() => {
     const vh = window.innerHeight;

@@ -1,91 +1,37 @@
 /**
  * Hearing: turn a few measurements per moment into what the page needs to know
  * about a song. Loudness, accents, beats, and the point where it breaks loose.
- * Only used while developing (see listen.ts); visitors get the result.
+ * Only used while developing (see learn.ts); visitors get the result.
  */
 import { after, ENERGY_RATE, type Score } from "../score";
+import { STEP, type Measurements } from "./measure";
 
-/**
- * One measurement: [second, loudness in dB, how sharply the low, middle and high
- * registers got louder]. They come every STEP seconds.
- */
-export type Frame = [number, number, number, number, number];
-
-export const STEP = 0.01;
 const PER_SECOND = 1 / STEP;
 
-type Heard = Pick<Score, "heard" | "energy" | "hits" | "beats" | "drop">;
-
-/** `range` fixes what counts as silent and as loud, when only a part was heard. */
-export function hear(frames: Frame[], duration: number, range?: [number, number]): Heard {
-  const size = Math.ceil(duration * PER_SECOND);
-  const db = new Float32Array(size);
-  const registers = [0, 1, 2].map(() => new Float32Array(size));
-  const known = new Uint8Array(size);
-  for (const [time, level, ...sharpness] of frames) {
-    const i = Math.round(time * PER_SECOND);
-    if (i < 0 || i >= size) continue;
-    db[i] = level;
-    registers.forEach((register, r) => (register[i] = sharpness[r]));
-    known[i] = 1;
-  }
-  mend(db, registers, known);
-
-  const end = known.lastIndexOf(1) + 1;
-  const loudness = energyOf(db, known, range);
+export function hear({ db, registers }: Measurements): Pick<Score, "drop" | "energy" | "beats" | "hits"> {
+  const loudness = energyOf(db);
   const onset = onsets(registers);
-  const beats = beatsOf(onset, end);
-  const hits = accents(onset, registers, loudness, beats, known);
+  const beats = beatsOf(onset);
+  const hits = accents(onset, registers, loudness, beats);
   return {
-    heard: round(known.reduce((sum, v) => sum + v, 0) * STEP, 1),
-    energy: Array.from({ length: Math.ceil(end * STEP * ENERGY_RATE) }, (_, i) => {
-      const at = Math.min(end - 1, Math.round((i / ENERGY_RATE) * PER_SECOND));
-      return known[at] ? round(loudness[at], 2) : -1;
-    }),
-    hits,
+    drop: dropOf(hits, loudness),
+    energy: Array.from({ length: Math.ceil((db.length / PER_SECOND) * ENERGY_RATE) }, (_, i) =>
+      round(loudness[Math.round((i / ENERGY_RATE) * PER_SECOND)] ?? 0, 2),
+    ),
     beats,
-    drop: dropOf(hits, loudness, duration, known),
+    hits,
   };
-}
-
-/**
- * Close the holes: seconds that were skipped, or never arrived. They are not
- * silence, and taking them for it would make a grand entrance of whatever comes
- * next. A few lost frames are bridged; longer holes stay marked as unknown, and
- * get the loudness of their surroundings so that nothing stands out at the edges.
- */
-function mend(db: Float32Array, registers: Float32Array[], known: Uint8Array) {
-  const size = db.length;
-  const level = (from: number, to: number) => {
-    const near = [...db.subarray(Math.max(0, from), to)].filter((_, i) => known[Math.max(0, from) + i]);
-    return near.length ? near.reduce((sum, v) => sum + v, 0) / near.length : null;
-  };
-  for (let from = 0; from < size; from++) {
-    if (known[from]) continue;
-    let to = from;
-    while (to < size && !known[to]) to++;
-    const isShort = to - from <= 0.3 * PER_SECOND;
-    const reach = (isShort ? 0.05 : 0.5) * PER_SECOND;
-    const before = level(from - reach, from);
-    const behind = level(to, to + reach);
-    const middle = (from + to) / 2;
-    for (let i = from; i < to; i++) db[i] = (i < middle ? (before ?? behind) : (behind ?? before)) ?? -100;
-    if (isShort) known.fill(1, from, to);
-    // Jumping into the middle of a note sounds like a hard attack. It isn't one.
-    else registers.forEach((register) => register.fill(0, to, to + 0.12 * PER_SECOND));
-    from = to;
-  }
 }
 
 /** 0 = the quiet parts of this song, 1 = its loudest, averaged over ±0.2 s. */
-function energyOf(db: Float32Array, known: Uint8Array, range?: [number, number]) {
+function energyOf(db: Float32Array) {
   const reach = 0.2 * PER_SECOND;
   const power = db.map((level) => 10 ** (level / 10));
   const smooth = movingMean(power, reach).map((mean) => 10 * Math.log10(mean + 1e-10));
-  const audible = [...smooth].filter((level, i) => known[i] && level > -60);
-  const loud = range?.[1] ?? quantile(audible, 0.9);
+  const audible = [...smooth].filter((level) => level > -60);
+  const loud = quantile(audible, 0.9);
   // A song that is loud throughout still shouldn't flicker between 0 and 1.
-  const quiet = range?.[0] ?? Math.min(quantile(audible, 0.08), loud - 12);
+  const quiet = Math.min(quantile(audible, 0.08), loud - 12);
   return smooth.map((level) => Math.min(1, Math.max(0, (level - quiet) / (loud - quiet))));
 }
 
@@ -99,13 +45,7 @@ function onsets(registers: Float32Array[]) {
   return smooth.map((v, i) => Math.max(0, v - usual[i]));
 }
 
-function accents(
-  onset: Float32Array,
-  registers: Float32Array[],
-  loudness: Float32Array,
-  beats: number[],
-  known: Uint8Array,
-) {
+function accents(onset: Float32Array, registers: Float32Array[], loudness: Float32Array, beats: number[]) {
   const near = Math.round(0.07 * PER_SECOND);
   const peaks: number[] = [];
   for (let i = 1; i < onset.length - 1; i++) {
@@ -125,7 +65,7 @@ function accents(
   const surroundings = (i: number) => {
     const around: number[] = [];
     for (let j = Math.max(0, i - 4 * PER_SECOND); j < Math.min(onset.length, i + 4 * PER_SECOND); j += 3) {
-      if (known[j]) around.push(onset[j]);
+      around.push(onset[j]);
     }
     const company = peaks.filter((j) => Math.abs(j - i) < 6 * PER_SECOND).map((j) => onset[j]);
     const floor = quantile(around, 0.88);
@@ -177,9 +117,10 @@ function accents(
 }
 
 /** Beat tracking by dynamic programming (Ellis, 2007), with a tempo that may drift. */
-function beatsOf(onset: Float32Array, size: number) {
+function beatsOf(onset: Float32Array) {
+  const size = onset.length;
   if (size < 6 * PER_SECOND) return [];
-  const period = tempo(onset, size);
+  const period = tempo(onset);
   const spread = Math.sqrt(onset.reduce((sum, v) => sum + v * v, 0) / size) || 1;
   const total = new Float32Array(size);
   const back = new Int32Array(size).fill(-1);
@@ -205,7 +146,8 @@ function beatsOf(onset: Float32Array, size: number) {
 }
 
 /** How many frames a beat lasts around a given frame. */
-function tempo(onset: Float32Array, size: number) {
+function tempo(onset: Float32Array) {
+  const size = onset.length;
   const [shortest, longest] = [0.32 * PER_SECOND, 1 * PER_SECOND];
   const hop = 2 * PER_SECOND;
   const half = 6 * PER_SECOND;
@@ -254,28 +196,18 @@ function tempo(onset: Float32Array, size: number) {
  * after a pause isn't enough, so what counts is the next 6 seconds as well as the
  * next 18, against just as many before it.
  */
-function dropOf(hits: Score["hits"], loudness: Float32Array, duration: number, known: Uint8Array) {
-  /** How much louder it is after a point in time. Null if too little of it was heard. */
-  const jump = (time: number, span: number) => {
-    const before = level(time - span, time - 0.1);
-    const behind = level(time, time + span);
-    return before === null || behind === null ? null : behind - before;
-  };
+function dropOf(hits: Score["hits"], loudness: Float32Array) {
+  const duration = loudness.length / PER_SECOND;
   const level = (from: number, to: number) => {
-    let [sum, count] = [0, 0];
-    for (let i = Math.max(0, Math.round(from * PER_SECOND)); i < Math.min(loudness.length, to * PER_SECOND); i++) {
-      if (!known[i]) continue;
-      sum += loudness[i];
-      count++;
-    }
-    return count < 2 * PER_SECOND ? null : sum / count;
+    const part = loudness.subarray(Math.max(0, Math.round(from * PER_SECOND)), Math.round(to * PER_SECOND));
+    return part.reduce((sum, v) => sum + v, 0) / part.length;
   };
-  const jumps = hits.flatMap(([time, power]) => {
-    if (time < duration * 0.2 || time > duration * 0.8 || power < 0.4) return [];
-    const [soon, lasting] = [jump(time, 6), jump(time, 18)];
-    return soon === null || lasting === null ? [] : [{ time, power, height: soon + lasting + 0.2 * power }];
-  });
-  const highest = jumps.reduce((best, jump) => (jump.height > best.height ? jump : best), { time: 0, power: 0, height: 0.45 });
+  /** How much louder it is after a point in time. */
+  const jump = (time: number, span: number) => level(time, time + span) - level(time - span, time - 0.1);
+  const jumps = hits
+    .filter(([time, power]) => time > duration * 0.2 && time < duration * 0.8 && power >= 0.4)
+    .map(([time, power]) => ({ time, power, height: jump(time, 6) + jump(time, 18) + 0.2 * power }));
+  const highest = jumps.reduce((best, jump) => (jump.height > best.height ? jump : best), { time: 0, power: 0, height: 0.35 });
   if (!highest.time) return null;
   // The accents right after a drop look just as impressive. It's the first one,
   // but not the short note that leads up to it.

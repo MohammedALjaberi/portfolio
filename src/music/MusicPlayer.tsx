@@ -1,156 +1,201 @@
 /**
- * The video that everything on the page is moving to. YouTube asks for it to
- * stay visible with nothing on top, so it gets a place of its own: a small card
- * framed by the same green line, which closes around it as the song goes by.
+ * The controls: play and pause, stop, and the song as a line of its own. It is
+ * drawn like the one on the page, as thick as the song is loud, with a diamond
+ * where it breaks loose. Dragging along it takes the page along.
  */
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import CloseIcon from "@mui/icons-material/Close";
+import PauseRoundedIcon from "@mui/icons-material/PauseRounded";
 import PlayArrowRoundedIcon from "@mui/icons-material/PlayArrowRounded";
 import usePortfolioStore from "../store/usePortfolioStore";
 import { TRANS } from "../constants/translations";
 import { gsap } from "../motion/gsap";
 import { prefersStill } from "../motion/scroll";
-import { readScore, type Score } from "./score";
+import { credits } from "./credits";
+import { readScore, type Score, type Song } from "./score";
 import { startShow, type Show, type ShowState } from "./show";
+import { stopMusic } from "./sound";
 import data from "./score.json";
 
-/** Seconds the card stays after the song has ended. */
+/** Seconds the controls stay after the song has ended. */
 const ENCORE = 2.5;
+/** Seconds into the song during which the visitor is told how to take over. */
+const HINT = 8;
 
 /** Teaches the page a new song, on the developer's machine. Not part of the site. */
-const ListenOnce = import.meta.env.DEV ? lazy(() => import("./listen/ListenOnce")) : null;
+const Lesson = import.meta.env.DEV ? lazy(() => import("./listen/Lesson")) : null;
 
-/** Sections with the least going on in the first bottom corner, in reading direction; elsewhere it's the other one. */
-const SITS_AT_START = ["#home", "#contact"];
+interface MusicPlayerProps {
+  /** The song can't be played. */
+  onFail: () => void;
+}
 
-const MusicPlayer = () => {
+const MusicPlayer = ({ onFail }: MusicPlayerProps) => {
+  const [score, setScore] = useState(Lesson ? null : (data as Score));
+  if (score) return <Controls score={score} onFail={onFail} />;
+  return (
+    Lesson && (
+      <Suspense fallback={null}>
+        <Lesson score={data as Score} onReady={setScore} />
+      </Suspense>
+    )
+  );
+};
+
+const minutes = (seconds: number) => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, "0")}`;
+
+const Controls = ({ score, onFail }: MusicPlayerProps & { score: Score }) => {
   const language = usePortfolioStore((state) => state.language);
-  const section = usePortfolioStore((state) => state.activeSection);
-  const setMusicOn = usePortfolioStore((state) => state.setMusicOn);
   const t = TRANS[language].music;
+  const song = useMemo(() => readScore(score), [score]);
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const stageRef = useRef<HTMLDivElement>(null);
-  const lineRef = useRef<SVGRectElement>(null);
-  const movedAt = useRef(0);
+  const cardRef = useRef<HTMLElement>(null);
   const [show, setShow] = useState<Show>();
   const [state, setState] = useState<ShowState>("loading");
   const [leads, setLeads] = useState(true);
-  /** The section in which the card had to make way for the pen. */
-  const [dodging, setDodging] = useState<string | null>(null);
-  const atStart = SITS_AT_START.includes(section) !== (dodging === section);
-  const [score, setScore] = useState(data as Score);
-  const [teaching, setTeaching] = useState(ListenOnce !== null && score.heard < score.duration - 5);
+  const [time, setTime] = useState(0);
 
   useEffect(() => {
     const show = startShow({
-      song: readScore(score, !teaching),
-      autoplay: !teaching,
-      stage: stageRef.current!,
+      song,
       canvas: canvasRef.current!,
       onState: setState,
       onLead: setLeads,
-      onFrame: (progress, punch) => {
-        const style = lineRef.current!.style;
-        style.strokeDashoffset = String(1 - progress);
-        style.strokeWidth = String(4 + 5 * punch);
-      },
-      // Get out of the pen's way, but don't make a habit of it.
-      onCollision: () => {
-        if (gsap.ticker.time - movedAt.current < 3) return;
-        movedAt.current = gsap.ticker.time;
-        const { activeSection } = usePortfolioStore.getState();
-        setDodging((now) => (now === activeSection ? null : activeSection));
+      onFrame: (time, punch) => {
+        const style = cardRef.current!.style;
+        style.setProperty("--played", (time / song.duration).toFixed(4));
+        style.setProperty("--punch", punch.toFixed(2));
+        setTime(Math.floor(time));
       },
     });
     setShow(show);
     return show.close;
-  }, [score, teaching]);
+  }, [song]);
 
   useEffect(() => {
-    movedAt.current = gsap.ticker.time;
-  }, [section]);
-
-  useEffect(() => {
-    if (state !== "over" || teaching) return;
-    const exit = gsap.delayedCall(ENCORE, () => setMusicOn(false));
+    if (state === "failed") return onFail();
+    if (state !== "over") return;
+    const exit = gsap.delayedCall(ENCORE, stopMusic);
     return () => void exit.kill();
-  }, [state, teaching, setMusicOn]);
+  }, [state, onFail]);
 
+  const isPaused = state === "paused" || state === "over";
+  const readerLeads = !leads && !prefersStill() && state !== "over";
   return (
     <>
       <canvas ref={canvasRef} className="music-impact" aria-hidden="true" />
 
-      <aside aria-label={t.label} className="music-card" data-music data-seat={atStart ? "start" : "end"}>
-        <div className="music-frame">
-          <svg aria-hidden="true">
-            <rect ref={lineRef} pathLength="1" rx="17" />
-          </svg>
-          <div ref={stageRef} className="music-stage" />
-        </div>
-
-        <div className="flex items-start gap-2 px-2.5 pb-1 pt-1.5">
-          <div className="min-w-0 flex-1">
-            <p dir="ltr" className="truncate text-[13px] font-semibold rtl:text-right">
-              {score.title}
-            </p>
-            <p dir="ltr" className="truncate text-xs text-[var(--color-text-secondary)] rtl:text-right">
-              {score.artist}
-            </p>
-          </div>
+      <aside ref={cardRef} aria-label={t.label} className="music-card" data-music>
+        {/* Time runs from left to right on a player, in Arabic as well. */}
+        <div dir="ltr" className="flex items-center gap-3 py-2.5 pe-2 ps-3">
           <button
             type="button"
-            onClick={() => setMusicOn(false)}
-            aria-label={t.stop}
-            className="-me-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[var(--color-text-secondary)] transition-colors hover:bg-[var(--color-bg-tertiary)] hover:text-[var(--color-text-primary)]"
+            onClick={() => show?.toggle()}
+            aria-label={isPaused ? t.resume : t.pause}
+            className="music-button"
+            data-loading={state === "loading" || undefined}
           >
-            <CloseIcon sx={{ fontSize: 18 }} />
+            {isPaused ? <PlayArrowRoundedIcon sx={{ fontSize: 28 }} /> : <PauseRoundedIcon sx={{ fontSize: 28 }} />}
           </button>
-        </div>
 
-        <div className="px-2.5 pb-1.5 text-xs leading-snug text-[var(--color-text-secondary)]" aria-live="polite">
-          {state === "failed" ? (
-            <>
-              {t.failed}{" "}
-              <a
-                href={`https://www.youtube.com/watch?v=${score.video}`}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="font-semibold text-[var(--color-accent-secondary)] underline"
+          <div className="min-w-0 flex-1">
+            <div className="flex items-start gap-1">
+              <div className="min-w-0 flex-1 leading-tight">
+                <div className="flex h-6 items-center text-[13px] font-semibold" aria-live="polite">
+                  {readerLeads ? (
+                    <button
+                      type="button"
+                      onClick={() => show?.follow()}
+                      className="h-6 rounded-full border border-[var(--color-border)] px-3 transition-colors hover:border-[var(--color-thread)]"
+                    >
+                      {t.follow}
+                    </button>
+                  ) : (
+                    <p className="truncate">{time < HINT && !prefersStill() ? <bdi>{t.hint}</bdi> : credits.title}</p>
+                  )}
+                </div>
+                <Credit />
+              </div>
+              <button
+                type="button"
+                onClick={stopMusic}
+                aria-label={t.stop}
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[var(--color-text-secondary)] transition-colors hover:bg-[var(--color-bg-tertiary)] hover:text-[var(--color-text-primary)]"
               >
-                {t.watch}
-              </a>
-            </>
-          ) : teaching && ListenOnce && show ? (
-            <Suspense fallback={null}>
-              <ListenOnce
-                show={show}
-                state={state}
-                score={score}
-                onLearned={(learned) => {
-                  setScore(learned);
-                  setTeaching(false);
-                }}
-                onSkip={() => setTeaching(false)}
-              />
-            </Suspense>
-          ) : state === "waiting" ? (
-            t.waiting
-          ) : prefersStill() ? null : leads ? (
-            t.hint
-          ) : (
-            <button
-              type="button"
-              onClick={() => show?.follow()}
-              className="flex w-full items-center justify-center gap-1 rounded-full bg-[var(--color-thread)] py-1.5 pe-3 ps-2 text-[13px] font-semibold text-black"
-            >
-              <PlayArrowRoundedIcon sx={{ fontSize: 18 }} className="rtl:-scale-x-100" />
-              {t.follow}
-            </button>
-          )}
+                <CloseIcon sx={{ fontSize: 18 }} />
+              </button>
+            </div>
+
+            <div className="flex items-center gap-2 pe-2">
+              <div className="song-line">
+                <SongLine song={song} />
+                <input
+                  type="range"
+                  min={0}
+                  max={Math.floor(song.duration)}
+                  value={time}
+                  onChange={(event) => {
+                    const time = Number(event.target.value);
+                    setTime(time);
+                    show?.seek(time);
+                  }}
+                  aria-label={t.seek}
+                  aria-valuetext={`${minutes(time)} / ${minutes(song.duration)}`}
+                />
+              </div>
+              <span className="w-7 shrink-0 text-end text-[11px] tabular-nums text-[var(--color-text-secondary)]">
+                {minutes(time)}
+              </span>
+            </div>
+          </div>
         </div>
       </aside>
     </>
+  );
+};
+
+/** Always in sight while the song plays: that is what its license asks for. */
+const Credit = () => {
+  const link = "underline decoration-[var(--color-border)] underline-offset-2 transition-colors hover:text-[var(--color-text-primary)] hover:decoration-[var(--color-thread)]";
+  return (
+    <p className="flex gap-1 text-xs text-[var(--color-text-secondary)]">
+      <a href={credits.page} target="_blank" rel="noopener noreferrer" className={`truncate ${link}`}>
+        {credits.artist}
+      </a>
+      ·
+      <a href={credits.licensePage} target="_blank" rel="license noopener noreferrer" className={`shrink-0 ${link}`}>
+        {credits.license}
+      </a>
+    </p>
+  );
+};
+
+/** Points along the line. */
+const POINTS = 90;
+
+const SongLine = ({ song }: { song: Song }) => {
+  const shape = useMemo(() => {
+    const loudness = Array.from({ length: POINTS + 1 }, (_, i) => {
+      const around = Array.from({ length: 9 }, (_, k) => song.energyAt(((i + k / 8 - 0.5) / POINTS) * song.duration));
+      return around.reduce((sum, energy) => sum + energy, 0) / around.length;
+    });
+    const edge = (side: 1 | -1) => loudness.map((energy, i) => `${i} ${(10 + side * (0.8 + 6.5 * energy ** 1.6)).toFixed(2)}`);
+    return `M${edge(-1).join("L")}L${edge(1).reverse().join("L")}Z`;
+  }, [song]);
+
+  const line = (
+    <svg viewBox={`0 0 ${POINTS} 20`} preserveAspectRatio="none">
+      <path d={shape} />
+    </svg>
+  );
+  return (
+    <div aria-hidden="true">
+      {line}
+      <div className="played">{line}</div>
+      {song.drop !== null && <i className="drop" style={{ left: `${(100 * song.drop) / song.duration}%` }} />}
+      <i className="nib" />
+    </div>
   );
 };
 

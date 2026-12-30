@@ -140,7 +140,7 @@ export function createImpact(canvas: HTMLCanvasElement) {
     const a = (angle * Math.PI) / 180;
     const kick = 13 * power * power;
     gsap.fromTo(
-      "#smooth-wrapper",
+      "#smooth-content > *",
       { x: Math.cos(a) * kick, y: Math.sin(a) * kick },
       { x: 0, y: 0, duration: 0.55, ease: "elastic.out(1, 0.28)", overwrite: true, clearProps: "transform" },
     );

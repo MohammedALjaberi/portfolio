@@ -12,6 +12,7 @@ import { gsap, ScrollTrigger } from "../../motion/gsap";
 import { onHit } from "../../motion/pulse";
 import { keepPlace, scrollPosition, scrollToSection, sectionExtents } from "../../motion/scroll";
 import { transitionView } from "../../motion/viewTransition";
+import { hasMusic, startMusic, stopMusic } from "../../music/sound";
 
 /** The Arabic font is only downloaded once something needs it; fetch it early. */
 const loadArabic = () =>
@@ -31,7 +32,6 @@ const Navbar = () => {
     setActiveSection,
     toggleTheme,
     toggleLanguage,
-    setMusicOn,
   } = usePortfolioStore();
 
   const t = TRANS[language];
@@ -229,15 +229,17 @@ const Navbar = () => {
 
           <div className="flex items-center gap-1 sm:gap-2">
             {/* Music */}
-            <button
-              onClick={() => setMusicOn(!isMusicOn)}
-              className={`p-2 rounded-full hover:text-[var(--color-text-primary)] hover:bg-[var(--color-bg-tertiary)] transition-colors ${
-                isMusicOn ? "text-[var(--color-accent-secondary)]" : "text-[var(--color-text-secondary)]"
-              }`}
-              aria-label={isMusicOn ? t.music.stop : t.music.play}
-            >
-              {isMusicOn ? <MusicOffIcon /> : <MusicNoteIcon />}
-            </button>
+            {hasMusic && (
+              <button
+                onClick={isMusicOn ? stopMusic : startMusic}
+                className={`p-2 rounded-full hover:text-[var(--color-text-primary)] hover:bg-[var(--color-bg-tertiary)] transition-colors ${
+                  isMusicOn ? "text-[var(--color-accent-secondary)]" : "text-[var(--color-text-secondary)]"
+                }`}
+                aria-label={isMusicOn ? t.music.stop : t.music.play}
+              >
+                {isMusicOn ? <MusicOffIcon /> : <MusicNoteIcon />}
+              </button>
+            )}
 
             {/* Language Toggle */}
             <button

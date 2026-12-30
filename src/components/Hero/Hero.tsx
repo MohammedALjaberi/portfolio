@@ -8,6 +8,7 @@ import { Thread } from "../../motion/thread";
 import { useScene } from "../../motion/useScene";
 import { Letters, Words } from "../../motion/Words";
 import { kashidaName, weightName } from "../../motion/livingName";
+import { hasMusic, startMusic } from "../../music/sound";
 
 /** The entrance plays once per visit, not every time the language changes. */
 let introduced = false;
@@ -30,7 +31,6 @@ const ArabicName = ({ text }: { text: string }) => (
 const Hero = () => {
   const language = usePortfolioStore((state) => state.language);
   const isMusicOn = usePortfolioStore((state) => state.isMusicOn);
-  const setMusicOn = usePortfolioStore((state) => state.setMusicOn);
   const t = TRANS[language];
   const [wave, ...greeting] = t.hero.greeting.split(" ");
 
@@ -216,19 +216,21 @@ const Hero = () => {
         </p>
 
         {/* The entrance fades the wrapper; the button fades by itself once the music is on. */}
-        <div className="hero-invite mt-9">
-          <button
-            type="button"
-            onClick={() => setMusicOn(true)}
-            inert={isMusicOn}
-            className="hero-play group inline-flex items-center gap-2.5 rounded-full border border-[var(--color-border)] bg-[var(--color-bg-primary)] py-2 pe-5 ps-2 text-sm font-semibold transition-[opacity,border-color] duration-300 hover:border-[var(--color-thread)] md:text-base inert:opacity-0"
-          >
-            <span className="flex h-9 w-9 items-center justify-center rounded-full bg-[var(--color-thread)] text-black transition-[scale] duration-300 group-hover:scale-110">
-              <PlayArrowRoundedIcon sx={{ fontSize: 24 }} />
-            </span>
-            {t.music.play}
-          </button>
-        </div>
+        {hasMusic && (
+          <div className="hero-invite mt-9">
+            <button
+              type="button"
+              onClick={startMusic}
+              inert={isMusicOn}
+              className="hero-play group inline-flex items-center gap-2.5 rounded-full border border-[var(--color-border)] bg-[var(--color-bg-primary)] py-2 pe-5 ps-2 text-sm font-semibold transition-[opacity,border-color] duration-300 hover:border-[var(--color-thread)] md:text-base inert:opacity-0"
+            >
+              <span className="flex h-9 w-9 items-center justify-center rounded-full bg-[var(--color-thread)] text-black transition-[scale] duration-300 group-hover:scale-110">
+                <PlayArrowRoundedIcon sx={{ fontSize: 24 }} />
+              </span>
+              {t.music.play}
+            </button>
+          </div>
+        )}
       </div>
 
       <svg ref={threadRef} className="thread z-20" aria-hidden="true" />
