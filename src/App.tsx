@@ -9,6 +9,8 @@ import Hero from "./components/Hero/Hero";
 import About from "./components/About/About";
 import Footer from "./components/Footer/Footer";
 import usePortfolioStore from "./store/usePortfolioStore";
+import SmoothScroll from "./motion/SmoothScroll";
+import Music from "./music/Music";
 
 // Lazy load below-the-fold components
 const Skills = lazy(() => import("./components/Skills/Skills"));
@@ -19,7 +21,9 @@ const Contact = lazy(() => import("./components/Contact/Contact"));
 import { Toaster } from "sonner";
 
 function App() {
-  const { theme, language } = usePortfolioStore();
+  const theme = usePortfolioStore((state) => state.theme);
+  const language = usePortfolioStore((state) => state.language);
+  const isMusicOn = usePortfolioStore((state) => state.isMusicOn);
 
   const LoadingFallback = () => (
     <div className="flex items-center justify-center w-full h-40">
@@ -55,31 +59,35 @@ function App() {
         {/* Fixed Navigation */}
         <Navbar />
 
-        {/* Main Content - Semantic HTML for SEO */}
-        <main className="w-full overflow-x-hidden">
-          {/* Hero/Landing Section */}
-          <Hero />
+        {isMusicOn && <Music />}
 
-          {/* About Section */}
-          <About />
+        <SmoothScroll>
+          {/* Main Content - Semantic HTML for SEO */}
+          <main className="w-full overflow-x-clip">
+            {/* Hero/Landing Section */}
+            <Hero />
 
-          <Suspense fallback={<LoadingFallback />}>
-            {/* Skills Section */}
-            <Skills />
+            {/* About Section */}
+            <About />
 
-            {/* Projects Portfolio */}
-            <Projects />
+            <Suspense fallback={<LoadingFallback />}>
+              {/* Skills Section */}
+              <Skills />
 
-            {/* Experience Timeline */}
-            <Experience />
+              {/* Projects Portfolio */}
+              <Projects />
 
-            {/* Contact Form & Info */}
-            <Contact />
-          </Suspense>
-        </main>
+              {/* Experience Timeline */}
+              <Experience />
 
-        {/* Footer */}
-        <Footer />
+              {/* Contact Form & Info */}
+              <Contact />
+            </Suspense>
+          </main>
+
+          {/* Footer */}
+          <Footer />
+        </SmoothScroll>
       </div>
     </>
   );

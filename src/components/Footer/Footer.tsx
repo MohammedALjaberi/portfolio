@@ -24,7 +24,7 @@ const SOCIAL_LINKS = [
 ];
 
 const Footer = () => {
-  const { language } = usePortfolioStore();
+  const language = usePortfolioStore((state) => state.language);
   const t = TRANS[language];
   const currentYear = new Date().getFullYear();
 

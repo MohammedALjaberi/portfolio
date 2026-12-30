@@ -16,6 +16,17 @@ export const TRANS = {
       bio: "Passionate about crafting clean, user-friendly interfaces that bring ideas to life. I specialize in building responsive, modern web applications with attention to detail.",
       scroll: "Scroll",
     },
+    music: {
+      play: "Play with music",
+      stop: "Stop the music",
+      label: "Music",
+      hint: "The page follows the song. Scroll any time to take over.",
+      follow: "Follow the music",
+      waiting: "Press play in the video to start.",
+      failed: "YouTube can't play this song right now.",
+      watch: "Watch on YouTube",
+      missing: "The music couldn't be loaded. Reload the page and try again.",
+    },
     about: {
       title: "About Me",
       description:
@@ -37,6 +48,7 @@ export const TRANS = {
         {
           role: "Front-End Developer",
           company: "Jisr",
+          companyNote: "(جسر, Arabic for “bridge”)",
           duration: "2024 - Present",
           description:
             "Working as a front-end developer, gaining hands-on experience with modern web development practices and enterprise-level applications.",
@@ -118,6 +130,17 @@ export const TRANS = {
       title: "مطور واجهات أمامية",
       bio: "شغوف بإنشاء واجهات مستخدم نظيفة وسهلة الاستخدام تبث الحياة في الأفكار أتخصص في بناء تطبيقات ويب حديثة ومتجاوبة مع الاهتمام بالتفاصيل.",
       scroll: "تمرير",
+    },
+    music: {
+      play: "شغّلها مع الموسيقى",
+      stop: "إيقاف الموسيقى",
+      label: "الموسيقى",
+      hint: "الصفحة تتبع الأغنية. مرّر في أي وقت لتتولى التحكم.",
+      follow: "اتبع الموسيقى",
+      waiting: "اضغط زر التشغيل في الفيديو للبدء.",
+      failed: "تعذّر تشغيل الأغنية من يوتيوب حاليًا.",
+      watch: "شاهدها على يوتيوب",
+      missing: "تعذّر تحميل الموسيقى. أعد تحميل الصفحة وحاول مرة أخرى.",
     },
     about: {
       title: "عني",
